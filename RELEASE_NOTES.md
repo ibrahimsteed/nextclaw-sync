@@ -1,3 +1,18 @@
+# 0.2.13 — Community review compliance for the Scan button
+
+No behavior change. The hidden file input behind the Scan button is now
+hidden by a stylesheet class instead of an inline style, and the input
+and the decode canvas are created with Obsidian's `createEl` helper.
+This clears the `obsidianmd/no-static-styles-assignment` error and the
+`prefer-create-el` warnings that the community plugin review reported
+for 0.2.12.
+
+Scan, decode, fill and notice behavior is unchanged: re-verified on
+desktop (match / no-code / wrong-format paths, hidden input confirmed)
+and on an Android emulator (stub paths plus a real camera round-trip).
+
+Regression suite: 692 passing, 0 failing.
+
 # 0.2.12 — Fill in account credentials by scanning a QR code
 
 ## Scan button in the account settings

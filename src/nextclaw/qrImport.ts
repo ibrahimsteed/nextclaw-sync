@@ -51,7 +51,7 @@ export const decodeQrImageFile = async (file: File): Promise<string | null> => {
       const scale = Math.min(1, max / longEdge);
       const w = Math.round(bitmap.width * scale);
       const h = Math.round(bitmap.height * scale);
-      const canvas = document.createElement("canvas");
+      const canvas = createEl("canvas");
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -76,11 +76,11 @@ export const decodeQrImageFile = async (file: File): Promise<string | null> => {
  */
 export const captureQrFile = (): Promise<File | null> =>
   new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*";
-    input.setAttribute("capture", "environment");
-    input.style.display = "none";
+    const input = createEl("input", {
+      type: "file",
+      cls: "nextclaw-qr-hidden-input",
+      attr: { accept: "image/*", capture: "environment" },
+    });
 
     const finish = (file: File | null) => {
       input.remove();
