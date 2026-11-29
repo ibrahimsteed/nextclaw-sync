@@ -1,3 +1,27 @@
+# 0.2.12 — Fill in account credentials by scanning a QR code
+
+## Scan button in the account settings
+
+A new "Scan" button below the password row opens the system camera so a
+customer can point it at the QR code image we send them. The code carries
+the account in the form `nextclaw-sync:v1:<username>:<password>`; on a
+successful scan both fields are filled and saved through exactly the same
+path as typing them by hand, and a notice confirms the username only.
+
+- The camera photo is decoded at several downscaled sizes until a code is
+  found, so full-resolution phone photos work without manual resizing.
+- If no code is recognized, or the code is not a NextClaw account code, a
+  distinct notice explains what to retry; nothing is filled in.
+- Cancelling the camera changes nothing.
+- On desktop the `capture` hint is ignored by the OS, so the same button
+  opens an image file picker instead — scanning a saved QR image works
+  there too.
+- The password is never shown in notices or logs. The QR image itself
+  encodes the app password, so treat it like a credential.
+
+Verified on desktop, an Android emulator and a physical iPad (real camera
+round-trips, plus the no-code and wrong-format error paths).
+
 # 0.2.11 — Correct account address auto-fill; username shown as plain text
 
 This release combines two changes. (0.2.10 was tagged but never distributed;

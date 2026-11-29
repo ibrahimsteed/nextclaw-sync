@@ -11,14 +11,19 @@ import {
 } from "obsidian";
 import type { WebdavAuthType } from "./baseTypes";
 import { exportVaultSyncPlansToFiles } from "./debugMode";
-import type { TransItemType } from "./i18n";
+import type { TransItemType, TransVars } from "./i18n";
 import type NextclawSyncPlugin from "./main"; // unavoidable
 import { checkHasSpecialCharForDir } from "./misc";
 
-import { BranchLocks } from "./nextclaw/branchUi";
-import { applyUsernameChange } from "./nextclaw/usernameChange";
 import { needsPasswordBeforeSync } from "./nextclaw/accountPolicy";
+import { BranchLocks } from "./nextclaw/branchUi";
+import {
+  captureQrFile,
+  decodeQrImageFile,
+  parseQrPayload,
+} from "./nextclaw/qrImport";
 import { renewLink, shouldShowRenewButton } from "./nextclaw/renew";
+import { applyUsernameChange } from "./nextclaw/usernameChange";
 
 export class ChangeRemoteBaseDirModal extends Modal {
   readonly plugin: NextclawSyncPlugin;
@@ -118,7 +123,8 @@ export class NextclawSyncSettingTab extends PluginSettingTab {
     containerEl.empty();
     containerEl.addClass("nextclaw-settings");
 
-    const t = (x: TransItemType) => this.plugin.i18n.t(x);
+    const t = (x: TransItemType, vars?: TransVars) =>
+      this.plugin.i18n.t(x, vars);
     const settings = this.plugin.settings;
     const save = () => this.plugin.saveSettings();
 
@@ -146,29 +152,34 @@ export class NextclawSyncSettingTab extends PluginSettingTab {
     // 分支切换会改掉自动同步两项的取值，下拉框要跟着刷新（不重绘整页，免得打断输入）。
     let startupDropdown: DropdownComponent | undefined;
     let autorunDropdown: DropdownComponent | undefined;
+
+    // 用户名提交路径：手输 onChange 与扫码填充共用，分支判定、地址联动、
+    // 提示刷新一个不少。逻辑在 nextclaw/usernameChange.ts，这里只落到界面上。
+    const commitUsername = async (value: string) => {
+      const r = applyUsernameChange(settings, value, Platform.isMobile);
+      if (r.branchChanged || r.addressChanged) {
+        locks.refresh();
+      }
+      if (r.addressChanged) {
+        locks.showAddress(r.address); // 别只改设置不改显示
+      }
+      if (r.branchChanged) {
+        startupDropdown?.setValue(`${settings.initRunAfterMilliseconds}`);
+        autorunDropdown?.setValue(`${settings.autoRunEveryMilliseconds}`);
+      }
+      refreshPasswordHint();
+      refreshRenewButton();
+      await save();
+    };
+
+    let usernameText: TextComponent | undefined;
     const usernameSetting = stackInputOnMobile(new Setting(containerEl));
     usernameSetting
       .setName(t("settings_webdav_user"))
       .setDesc(t("settings_webdav_user_desc"))
       .addText((text) => {
-        text.setValue(settings.webdav.username).onChange(async (value) => {
-          // 用户名是分支判据，且地址要跟着它重算。
-          // 逻辑在 nextclaw/usernameChange.ts，这里只把结果落到界面上。
-          const r = applyUsernameChange(settings, value, Platform.isMobile);
-          if (r.branchChanged || r.addressChanged) {
-            locks.refresh();
-          }
-          if (r.addressChanged) {
-            locks.showAddress(r.address); // 别只改设置不改显示
-          }
-          if (r.branchChanged) {
-            startupDropdown?.setValue(`${settings.initRunAfterMilliseconds}`);
-            autorunDropdown?.setValue(`${settings.autoRunEveryMilliseconds}`);
-          }
-          refreshPasswordHint();
-          refreshRenewButton();
-          await save();
-        });
+        usernameText = text;
+        text.setValue(settings.webdav.username).onChange(commitUsername);
       });
     // 桌面端提前说清楚：学生账号在这里填了也不会同步，别等点了同步才发现。
     if (Platform.isDesktopApp) {
@@ -178,6 +189,12 @@ export class NextclawSyncSettingTab extends PluginSettingTab {
       });
     }
 
+    const commitPassword = async (value: string) => {
+      settings.webdav.password = value.trim();
+      refreshPasswordHint(); // 填上密码，提示要跟着消失
+      await save();
+    };
+
     let passwordText: TextComponent | undefined;
     const passwordSetting = stackInputOnMobile(new Setting(containerEl));
     passwordSetting
@@ -185,11 +202,7 @@ export class NextclawSyncSettingTab extends PluginSettingTab {
       .setDesc(t("settings_webdav_password_desc"))
       .addText((text) => {
         passwordText = text;
-        text.setValue(settings.webdav.password).onChange(async (value) => {
-          settings.webdav.password = value.trim();
-          refreshPasswordHint(); // 填上密码，提示要跟着消失
-          await save();
-        });
+        text.setValue(settings.webdav.password).onChange(commitPassword);
       })
       .addExtraButton((eye) => hideTextWithToggle(passwordText!, eye));
     // 学生账号填了用户名却没填密码时，同步不会开始（见 nextclaw/accountPolicy.ts）。
@@ -199,6 +212,47 @@ export class NextclawSyncSettingTab extends PluginSettingTab {
       cls: "mod-warning",
     });
     refreshPasswordHint();
+
+    // 扫码填充账号：拍我们发给客户的二维码图，自动填好用户名密码。
+    // 填充走与手输完全相同的提交路径，分支判定与 A→B 切换标记行为一致。
+    new Setting(containerEl)
+      .setName(t("nextclaw_qr_import_name"))
+      .setDesc(t("nextclaw_qr_import_desc"))
+      .addButton((button) =>
+        button.setButtonText(t("nextclaw_qr_import_button")).onClick(() => {
+          // captureQrFile 在同步调用栈里创建 input 并 click，中间不能 await，
+          // 否则丢失用户激活、Android 静默不弹相机（探测已证）。
+          void (async () => {
+            const file = await captureQrFile();
+            if (!file) return; // 用户取消，静默
+            let payload: string | null;
+            try {
+              payload = await decodeQrImageFile(file);
+            } catch {
+              payload = null; // 读取/解码失败按未识别处理，提示重试
+            }
+            if (payload === null) {
+              new Notice(t("nextclaw_qr_import_no_qr"));
+              return;
+            }
+            const credentials = parseQrPayload(payload);
+            if (!credentials) {
+              new Notice(t("nextclaw_qr_import_bad_format"));
+              return;
+            }
+            usernameText?.setValue(credentials.username);
+            passwordText?.setValue(credentials.password);
+            await commitUsername(credentials.username);
+            await commitPassword(credentials.password);
+            // Notice 只显示用户名，绝不回显密码。
+            new Notice(
+              t("nextclaw_qr_import_success", {
+                username: credentials.username,
+              })
+            );
+          })();
+        })
+      );
 
     // NextClaw：续费入口（设计文档第九节）。**只有一个按钮**，不显示到期日、
     // 不显示订阅状态——插件不发任何订阅相关的请求，不缓存、不轮询。

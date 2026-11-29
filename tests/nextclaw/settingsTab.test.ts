@@ -75,6 +75,7 @@ const LAYOUT = [
   "# nextclaw_group_account",
   "settings_webdav_user",
   "settings_webdav_password",
+  "nextclaw_qr_import_name",
   "nextclaw_renew_name",
   "# nextclaw_group_sync",
   "settings_runoncestartup",
@@ -98,7 +99,7 @@ describe("NextClaw 设置页（渲染）：布局", () => {
     Modal.opened = [];
   });
 
-  it("只渲染四组、共 12 项，顺序固定，服务器地址在折叠区块最前，没有其它设置项", () => {
+  it("只渲染四组、共 13 项，顺序固定，服务器地址在折叠区块最前，没有其它设置项", () => {
     const { all } = render({});
     assert.deepEqual(
       all.map((s: Setting) => (s.heading ? `# ${s.name}` : s.name)),
@@ -479,13 +480,13 @@ describe("NextClaw 设置页（渲染）：续费按钮", () => {
     Platform.isMobile = false;
   });
 
-  it("学生账号上显示，位置紧跟在密码之后", () => {
+  it("学生账号上显示，位置紧跟在扫码填充之后", () => {
     const r = render(student);
     assert.equal(renewOf(r).settingEl.visible(), true);
     const names = r.all.map((s: Setting) => s.name);
     assert.equal(
       names.indexOf("nextclaw_renew_name"),
-      names.indexOf("settings_webdav_password") + 1
+      names.indexOf("nextclaw_qr_import_name") + 1
     );
   });
 
